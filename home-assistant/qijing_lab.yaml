@@ -1,0 +1,156 @@
+# Home Assistant package. Only operates on its own input helpers.
+input_boolean:
+  qijing_asleep:
+    name: 小栖实验室 · 睡眠中
+    initial: false
+  qijing_open:
+    name: 小栖实验室 · 卧室窗帘已开
+    initial: true
+  qijing_movie:
+    name: 小栖实验室 · 观影中
+    initial: false
+
+input_number:
+  qijing_lux:
+    name: 小栖实验室 · 卧室照度
+    min: 0
+    max: 3000
+    step: 10
+    initial: 120
+    unit_of_measurement: lx
+  qijing_pm:
+    name: 小栖实验室 · 书房 PM2.5
+    min: 0
+    max: 300
+    step: 1
+    initial: 12
+    unit_of_measurement: µg/m³
+  qijing_fan_percent:
+    name: 小栖实验室 · 净化器风速
+    min: 0
+    max: 100
+    step: 1
+    initial: 0
+    unit_of_measurement: "%"
+
+template:
+  - binary_sensor:
+      - name: 小栖实验室睡眠
+        default_entity_id: binary_sensor.qijing_asleep
+        unique_id: qijing_lab_asleep
+        state: "{{ is_state('input_boolean.qijing_asleep', 'on') }}"
+  - sensor:
+      - name: 小栖实验室照度
+        default_entity_id: sensor.qijing_lux
+        unique_id: qijing_lab_lux
+        device_class: illuminance
+        unit_of_measurement: lx
+        state: "{{ states('input_number.qijing_lux') | float(0) }}"
+      - name: 小栖实验室颗粒物
+        default_entity_id: sensor.qijing_pm
+        unique_id: qijing_lab_pm
+        device_class: pm25
+        unit_of_measurement: µg/m³
+        state: "{{ states('input_number.qijing_pm') | float(0) }}"
+  - cover:
+      - name: 小栖实验室窗帘
+        default_entity_id: cover.qijing_shade
+        unique_id: qijing_lab_shade
+        device_class: curtain
+        state: "{{ is_state('input_boolean.qijing_open', 'on') }}"
+        open_cover:
+          action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.qijing_open
+        close_cover:
+          action: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.qijing_open
+  - fan:
+      - name: 小栖实验室净化器
+        default_entity_id: fan.qijing_fan
+        unique_id: qijing_lab_fan
+        state: "{{ states('input_number.qijing_fan_percent') | int(0) > 0 }}"
+        percentage: "{{ states('input_number.qijing_fan_percent') | int(0) }}"
+        turn_on:
+          action: input_number.set_value
+          target:
+            entity_id: input_number.qijing_fan_percent
+          data:
+            value: 67
+        turn_off:
+          action: input_number.set_value
+          target:
+            entity_id: input_number.qijing_fan_percent
+          data:
+            value: 0
+        set_percentage:
+          action: input_number.set_value
+          target:
+            entity_id: input_number.qijing_fan_percent
+          data:
+            value: "{{ percentage }}"
+
+scene:
+  - name: Qijing Cinema
+    id: qijing_lab_cinema
+    entities:
+      input_boolean.qijing_movie: "on"
+      input_boolean.qijing_open: "off"
+
+script:
+  qijing_sunrise:
+    alias: 清晨强光测试
+    sequence:
+      - action: input_boolean.turn_on
+        target:
+          entity_id:
+            - input_boolean.qijing_open
+            - input_boolean.qijing_asleep
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.qijing_lux
+        data:
+          value: 1250
+  qijing_reset:
+    alias: 恢复测试家庭
+    sequence:
+      - action: input_boolean.turn_off
+        target:
+          entity_id:
+            - input_boolean.qijing_asleep
+            - input_boolean.qijing_movie
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.qijing_lux
+        data:
+          value: 120
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.qijing_pm
+        data:
+          value: 12
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.qijing_fan_percent
+        data:
+          value: 0
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.qijing_open
+
+automation:
+  - id: qijing_lab_end_movie
+    alias: Qijing End Movie
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.qijing_asleep
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.qijing_movie
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.qijing_movie

@@ -1,0 +1,75 @@
+import {
+  AirVent,
+  Lightbulb,
+  Blinds,
+  Thermometer,
+  Droplets,
+  Wind,
+  Sun,
+  PersonStanding,
+  DoorOpen,
+  Flame,
+  Waves,
+  Moon,
+  Video,
+  LockKeyhole,
+  BellRing,
+  Tv,
+  Speaker,
+  Fan,
+  Bot,
+  Plug,
+  Refrigerator,
+  GlassWater,
+  Cloud,
+  Radio,
+  type LucideIcon,
+} from 'lucide-react'
+import type { Device } from './plan'
+export const symbols: Record<string, LucideIcon> = {
+  light: Lightbulb,
+  curtain: Blinds,
+  climate: AirVent,
+  temperature: Thermometer,
+  humidity: Droplets,
+  pm25: Wind,
+  co2: Cloud,
+  lux: Sun,
+  motion: PersonStanding,
+  contact: DoorOpen,
+  smoke: Flame,
+  leak: Waves,
+  sleep: Moon,
+  camera: Video,
+  lock: LockKeyhole,
+  doorbell: BellRing,
+  tv: Tv,
+  speaker: Speaker,
+  fan: Fan,
+  vacuum: Bot,
+  switch: Plug,
+  appliance: Refrigerator,
+  water: GlassWater,
+  gas: Flame,
+  sensor: Radio,
+}
+export const groups: Record<string, string[]> = {
+  全部: [],
+  照明: ['light'],
+  环境: ['climate', 'temperature', 'humidity', 'pm25', 'co2', 'lux', 'fan'],
+  安防: ['contact', 'lock', 'doorbell', 'camera', 'smoke', 'leak', 'gas', 'motion', 'sleep', 'sensor'],
+  家电: ['switch', 'appliance', 'water', 'vacuum', 'curtain', 'tv', 'speaker'],
+}
+export function label(d: Device) {
+  if (d.unit) return d.value + d.unit
+  const states: Record<string, string[]> = {
+    motion: ['无人', '有人'],
+    contact: ['已合上', '已打开'],
+    doorbell: ['待机', '响铃'],
+    sleep: ['清醒', '睡眠中'],
+    lock: ['未锁', '已上锁'],
+    vacuum: ['待机', '清扫中'],
+  }
+  if (['smoke', 'leak', 'gas'].includes(d.kind)) return d.value ? '报警' : '正常'
+  return (states[d.kind] || ['已关闭', '已开启'])[d.value] || String(d.value)
+}

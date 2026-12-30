@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.tools/
+.env
+.data/
+*.log
+test-results/
+ha-live/runtime/
+home-studio/exports/
+*.vhdx
+__pycache__/
+*.pyc
+.env.*
+!.env.example
+/demo.png
+/小栖.png
