@@ -31,6 +31,7 @@ export type Data = {
   devices: Device[]
   profile: Profile
   environment: null | { temperature: number; humidity: number; air: string }
+  speech: {input: boolean; output: boolean}
   preview: boolean
   canPair: boolean
   simulated: boolean

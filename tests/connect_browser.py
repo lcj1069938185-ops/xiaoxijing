@@ -16,6 +16,19 @@ with tempfile.TemporaryDirectory() as directory:
             page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
             errors = []
             page.on('pageerror', lambda e: errors.append(str(e)))
+            page.add_init_script('''window.said = []
+                window.SpeechRecognition = class {
+                    start() { window.hearing = this }
+                    stop() { this.onend() }
+                    abort() { this.onend() }
+                }
+                window.SpeechSynthesisUtterance = class { constructor(text) { this.text=text } }
+                Object.defineProperty(window, 'speechSynthesis', { value: {
+                    getVoices() { return [] },
+                    speak(utter) { window.said.push([utter.text,utter.rate]); utter.onstart() },
+                    cancel() {}
+                }})
+            ''')
             page.goto(f'http://127.0.0.1:{port}')
             expect.set_options(timeout=15000)
             def click(text):
@@ -25,7 +38,11 @@ with tempfile.TemporaryDirectory() as directory:
                 field.fill(text)
                 field.press('Enter')
             expect(page.locator('.dialogue')).to_contain_text('还没连上')
-            click('先试试模拟灯')
+            def voice(text):
+                page.get_by_title('语音输入',exact=True).click()
+                expect(page.locator('.dialogue')).to_contain_text('我在听')
+                page.evaluate('(text)=>window.hearing.onresult({results:[[{transcript:text}]]})', text)
+            voice('模拟接入。')
             expect(page.locator('.dialogue')).to_contain_text('盏灯在线')
             click('全部灯')
             page.get_by_label('找一盏灯').fill('书房')
@@ -39,10 +56,21 @@ with tempfile.TemporaryDirectory() as directory:
             click('允许控制')
             expect(page.locator('.dialogue')).to_contain_text('我能读到')
             expect(page.locator('.demo-info')).to_contain_text('模拟家庭')
-            ask('关掉客厅主灯')
+            voice('关掉客厅主灯。')
             expect(page.locator('.dialogue')).to_contain_text('已关闭')
             ask('主灯调到60%')
             expect(page.locator('.dialogue')).to_contain_text('60%')
+            voice('再暗一点')
+            expect(page.locator('.dialogue')).to_contain_text('50%')
+            last = page.evaluate('window.said.at(-1)')
+            ask('再说一遍')
+            expect(page.get_by_label('对话内容')).to_have_value('')
+            assert page.evaluate('window.said.at(-1)') == last
+            ask('说慢一点')
+            expect(page.locator('.dialogue')).to_contain_text('慢一点说')
+            assert page.evaluate('window.said.at(-1)[1]') < last[1]
+            page.get_by_title('停止本次朗读',exact=True).click()
+            expect(page.get_by_title('停止本次朗读',exact=True)).to_have_count(0)
             click('退出模拟')
             expect(page.locator('.demo-info')).to_contain_text('还没有接入设备')
             assert not errors, errors

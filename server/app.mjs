@@ -8,6 +8,7 @@ import { createAgent } from './agent.mjs'
 import { createHub } from './ha.mjs'
 import { installPairing } from './pairing.mjs'
 import { phoneAccess } from './access.mjs'
+import { speechRoutes } from './speech.mjs'
 import { introduction } from './welcome.mjs'
 
 const command = z
@@ -74,7 +75,12 @@ export function buildApp(env = {}, dir, pairing) {
       (origin && origin !== 'http://' + req.get('Host'))
     )
       return res.sendStatus(403)
-    if (req.method === 'POST' && !req.is('application/json')) return res.sendStatus(415)
+    if (
+      req.method === 'POST' &&
+      !req.is('application/json') &&
+      !(req.path === '/api/transcribe' && req.is('audio/*'))
+    )
+      return res.sendStatus(415)
     next()
   })
   app.use(express.json({ limit: '64kb' }))
@@ -90,6 +96,7 @@ export function buildApp(env = {}, dir, pairing) {
         return res.status(403).json({ error: '手机演示只开放模拟灯。' })
       next()
     })
+  const speech = speechRoutes(app, env)
   const simulated = !!pairing?.simulated
   home.simulated = simulated
   const canPair = !!pairing && !home.real
@@ -111,6 +118,7 @@ export function buildApp(env = {}, dir, pairing) {
     environment: home.environment,
     real: home.real,
     canPair,
+    speech,
     simulated,
     preview,
     write: home.write,

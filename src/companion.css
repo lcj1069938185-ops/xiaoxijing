@@ -749,3 +749,6 @@
   .pairing-choices { gap: 6px; }
   .pairing-choices button { padding: 0 10px; font-size: 13px; }
 }
+
+.ai-voice { margin-top: 8px; color: #a7bdcf; font-size: 12px; text-align: center; }
+.ai-voice + .demo-info { margin-top: 5px; }

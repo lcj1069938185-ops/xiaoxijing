@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { Pixel, Field, type Gaze } from './Pixel'
 import { type Data, type Message, request } from './types'
+import { useVoice } from './useVoice'
 import { track } from './vision'
 import { Connect, LightList, usePairing } from './Connect'
 import { Hub } from './Hub'
@@ -36,18 +37,6 @@ const labels: Record<string, string> = {
   cold: '客厅调温',
   sun: '睡眠遮光',
   learn: '温度偏好',
-}
-type Recognition = {
-  lang: string
-  start: () => void
-  stop: () => void
-  onresult: (e: { results: { transcript: string }[][] }) => void
-  onerror: () => void
-  onend: () => void
-}
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => Recognition
-  webkitSpeechRecognition?: new () => Recognition
 }
 export function Assistant({
   data,
@@ -71,9 +60,9 @@ export function Assistant({
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [listening, listen] = useState(false)
-  const [voice, setVoice] = useState(() => localStorage.getItem('xiaoqi-voice') !== 'off')
-  const [speaking, speak] = useState(false)
+  const speechConfig = data.speech ?? { input: false, output: false }
+  const audio = useVoice(speechConfig, hidden, notify)
+  const { listening, voice, speaking, recognizing, say } = audio
   const [panel, panelTo] = useState('')
   const [play, setPlay] = useState('')
   const [gaze, setGaze] = useState<Gaze | null>(null)
@@ -81,7 +70,6 @@ export function Assistant({
   const { pending: plan, memory, sensors, last } = data.agent
   const [receipt, setReceipt] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const speech = useRef<Recognition | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const lastSeen = useRef(last?.at)
   useEffect(() => {
@@ -129,22 +117,6 @@ export function Assistant({
     const t = setTimeout(() => setPlay(''), 2600)
     return () => clearTimeout(t)
   }, [play])
-  const say = (s: string) => {
-    if (!('speechSynthesis' in window)) return notify('当前浏览器不支持朗读')
-    speechSynthesis.cancel()
-    const utter = new SpeechSynthesisUtterance(s)
-    utter.lang = 'zh-CN'
-    const voices = speechSynthesis.getVoices().filter((v) => /^zh[-_]CN/i.test(v.lang))
-    utter.voice =
-      voices.find((v) => /晓晓|Xiaoxiao|Tingting|Ting-Ting|自然|Natural/i.test(v.name)) ||
-      voices[0] ||
-      null
-    utter.rate = 0.96
-    utter.onstart = () => speak(true)
-    utter.onend = () => speak(false)
-    utter.onerror = () => speak(false)
-    speechSynthesis.speak(utter)
-  }
   const pairing = usePairing((answer, state) => {
     if (state) update(state)
     setMessages((m) => [...m, { role: 'assistant', content: answer }])
@@ -160,9 +132,19 @@ export function Assistant({
       return
     }
     text = text.trim()
-    window.speechSynthesis?.cancel()
-    speak(false)
+    audio.stop()
     const command = text.replace(/[。！!？?]+$/, '')
+    const spoken = audio.command(command)
+    if (spoken) {
+      setInput('')
+      setReceipt(spoken)
+      setMessages((m) => [
+        ...m,
+        { role: 'user', content: text },
+        { role: 'assistant', content: spoken },
+      ])
+      return
+    }
     const panels: Record<string, string> = {
       看看家里的布局: 'space',
       三维空间: 'space',
@@ -233,47 +215,15 @@ export function Assistant({
       setBusy(false)
     }
   }
+  const confirmSpeech =
+    !!(choice && !choice.found.simulated) || (data.real && !data.simulated && data.write)
   function record() {
-    if (listening) {
-      speech.current?.stop()
-      return
-    }
-    const w = window as SpeechWindow
-    const Recognition = w.SpeechRecognition || w.webkitSpeechRecognition
-    if (!Recognition) return notify('请用手机键盘上的麦克风输入，再点发送')
-    window.speechSynthesis?.cancel()
-    speak(false)
-    const rec = new Recognition()
-    speech.current = rec
-    rec.lang = 'zh-CN'
-    rec.onresult = (e) => {
-      if (speech.current !== rec) return
-      speech.current = null
-      listen(false)
-      const text = e.results[0][0].transcript.trim()
-      if (
-        text.length > 500 ||
-        input ||
-        (choice && !choice.found.simulated) ||
-        (data.real && !data.simulated && data.write)
-      )
+    void audio.record((text) => {
+      if (text.length > 500 || input || confirmSpeech) {
         setInput((input + text).slice(0, 500))
-      else void send(text)
-    }
-    rec.onerror = () => notify('没听清，请检查麦克风权限，或用手机键盘语音输入')
-    rec.onend = () => {
-      if (speech.current === rec) {
-        speech.current = null
-        listen(false)
-      }
-    }
-    try {
-      rec.start()
-      listen(true)
-    } catch {
-      listen(false)
-      notify('无法启动语音识别')
-    }
+        if (text.length + input.length > 500) notify('文字过长，请核对后分段发送。')
+      } else void send(text)
+    })
   }
 
   async function action(path: string, body: unknown) {
@@ -317,7 +267,7 @@ export function Assistant({
   const destination = (i: number) => {
     panelTo('')
     setCamera(false)
-    speech.current?.stop()
+    audio.stop()
     open(i)
   }
   const show = (name: string) => () => panelTo(name)
@@ -336,33 +286,40 @@ export function Assistant({
             : '了。目前我只能查看。')
       : '我在呢。想知道我接入了哪些设备，直接问我就好。'
   const sleep = !!sensors.sleep
-  const headline = busy
-    ? '让我看看…'
-    : listening
-      ? '我在听'
-      : plan
-        ? '有件事想问你'
-        : play || (receipt ? '小栖' : intro)
-  const description = busy
-    ? '正在确认家里的情况'
-    : listening
-      ? data.real && !data.simulated && data.write
-        ? '说完请确认文字，再点发送。'
-        : '说完我就会回复你。'
-      : plan?.message || receipt || (play ? '和你在一起，很开心。' : normal)
-  const mood = busy
-    ? 'thinking'
-    : listening
-      ? 'listen'
-      : speaking
-        ? 'talk'
+  const headline = recognizing
+    ? '让我听听…'
+    : busy
+      ? '让我看看…'
+      : listening
+        ? '我在听'
         : plan
-          ? 'ask'
-          : play
-            ? 'happy'
-            : sleep
-              ? 'sleep'
-              : 'idle'
+          ? '有件事想问你'
+          : play || (receipt ? '小栖' : intro)
+  const description = recognizing
+    ? '正在把语音转成文字，点方块可以取消。'
+    : busy
+      ? '正在确认家里的情况'
+      : listening
+        ? speechConfig.input
+          ? '说完点方块结束录音，最长 30 秒。'
+          : confirmSpeech
+            ? '说完请确认文字，再点发送。'
+            : '说完我就会回复你。'
+        : plan?.message || receipt || (play ? '和你在一起，很开心。' : normal)
+  const mood =
+    busy || recognizing
+      ? 'thinking'
+      : listening
+        ? 'listen'
+        : speaking
+          ? 'talk'
+          : plan
+            ? 'ask'
+            : play
+              ? 'happy'
+              : sleep
+                ? 'sleep'
+                : 'idle'
   return (
     <div className="companion" hidden={hidden}>
       {!hidden && <Field active={speaking || listening || busy} />}
@@ -383,6 +340,11 @@ export function Assistant({
           {offline ? '连接中断' : camera ? (gaze ? '正在看你' : '寻找人脸') : '小栖在线'}
         </span>
         <div className="tools">
+          {(speaking || audio.loading) && (
+            <button title="停止本次朗读" onClick={audio.stop}>
+              <Square size={16} />
+            </button>
+          )}
           {camera && (
             <button title="关闭摄像头" className="active" onClick={() => setCamera(false)}>
               <Video />
@@ -391,12 +353,8 @@ export function Assistant({
           <button
             title={voice ? '关闭语音播报' : '开启语音播报'}
             onClick={() => {
-              if (voice) {
-                window.speechSynthesis?.cancel()
-                speak(false)
-              } else say('我在呢。')
-              localStorage.setItem('xiaoqi-voice', voice ? 'off' : 'on')
-              setVoice(!voice)
+              audio.toggle(!voice)
+              if (!voice) say('我在呢。')
             }}
           >
             {voice ? <Volume2 /> : <VolumeX />}
@@ -519,24 +477,38 @@ export function Assistant({
           <button
             type="button"
             className={listening ? 'active' : ''}
-            title={listening ? '结束录音' : '语音输入'}
+            title={recognizing ? '取消识别' : listening ? '结束录音' : '语音输入'}
             onClick={record}
             disabled={busy}
           >
-            {listening ? <Square /> : <Mic />}
+            {listening || recognizing ? <Square /> : <Mic />}
           </button>
           <input
             aria-label="对话内容"
-            readOnly={busy || listening}
+            readOnly={busy || listening || recognizing}
             placeholder={listening ? '正在聆听…' : '和小栖说点什么…'}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={500}
           />
-          <button title="发送" disabled={!input.trim() || busy || listening} className="talk-send">
+          <button
+            title="发送"
+            disabled={!input.trim() || busy || listening || recognizing}
+            className="talk-send"
+          >
             <ArrowUp />
           </button>
         </form>
+        {(speechConfig.output || speechConfig.input) && (
+          <small className="ai-voice">
+            {[
+              speechConfig.output && 'AI 合成声音',
+              speechConfig.input && '点麦克风后录音会发送到语音服务',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </small>
+        )}
         <div className="demo-info">
           {choice ? (
             <button onClick={() => send('取消')} disabled={busy || listening}>
@@ -725,7 +697,7 @@ export function Assistant({
                       setMessages([])
                       setReceipt('')
                       panelTo('')
-                      window.speechSynthesis?.cancel()
+                      audio.stop()
                     }}
                   >
                     <Trash2 size={16} />
