@@ -1,6 +1,34 @@
 export async function introduction(text, home, canPair, simulated) {
   if (!home.real && !canPair) return
   const t = text.replace(/[，。！？!?\s]/g, '')
+  const lamp = home.devices.length === 1 && home.devices[0].paired ? home.devices[0] : null
+  if (lamp) {
+    const room = text
+      .trim()
+      .replace(/[。！!]+$/, '')
+      .match(
+        /^(?:记住[，,]?)?(?:这盏灯|这台灯|灯|它)(?:放|装)?在(客厅|卧室|主卧|次卧|餐厅|阳台|书房|厨房|玄关|走廊|儿童房|卫生间|浴室|衣帽间|客房|北卧)(?:里|里面)?$/,
+      )
+    if (room) {
+      home.placeLamp(room[1])
+      return {
+        answer:
+          '记住了，' +
+          lamp.name +
+          '在' +
+          room[1] +
+          '。' +
+          (simulated ? '这次模拟结束后，记录也会清空。' : '以后可以按房间叫我开关灯。'),
+      }
+    }
+    if (/^(?:这盏灯|灯|它)(?:放|装)?在(?:哪|什么|哪个|.+吗)|^家里有哪些房间$|^你记得灯在哪/.test(t))
+      return {
+        answer:
+          lamp.room === '未分区'
+            ? '我还不知道' + lamp.name + '在哪儿。可以告诉我“这盏灯在书房”。'
+            : '我记得' + lamp.name + '在' + lamp.room + '。',
+      }
+  }
   const name = /^(?:我叫|叫我|可以叫我|以后叫我)([\p{L}0-9·]{1,12})$/u.exec(t)
   if (name) {
     const nickname = name[1]
@@ -65,5 +93,6 @@ export async function introduction(text, home, canPair, simulated) {
     parts.push('还没有授权给我的灯或可用场景。请让部署助手检查设备映射。')
   else if (!home.write || !home.state.profile.control) parts.push('我现在只能查看。')
   else if (online.length) parts.push('你可以让我开关' + online[0].name + '。')
+  if (lamp?.room === '未分区') parts.push('这盏灯在哪个房间呀？')
   return { answer: parts.join('') }
 }

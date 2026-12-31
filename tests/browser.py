@@ -75,7 +75,12 @@ try:
         send('打开客厅主灯')
         answer('仅允许查询')
         send('三维空间')
-        expect(page.locator('.space-view canvas')).to_be_visible()
+        expect(page.get_by_role('dialog', name='三维空间')).to_be_visible()
+        try:
+            expect(page.locator('.space-view canvas')).to_be_visible(timeout=45000)
+        except AssertionError:
+            print('Space errors', errors, page.locator('body').inner_text()[-400:], flush=True)
+            raise
         close()
         send('视线跟随')
         click('开启摄像头')

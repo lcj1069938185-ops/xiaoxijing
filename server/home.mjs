@@ -19,7 +19,12 @@ const limits = {
   lamp: [1, 100],
   fan: [1, 3],
 }
-export const sceneNames = { home: '回家模式', away: '离家模式', movie: '观影模式', sleep: '睡眠模式' }
+export const sceneNames = {
+  home: '回家模式',
+  away: '离家模式',
+  movie: '观影模式',
+  sleep: '睡眠模式',
+}
 export const defaults = {
   nickname: '',
   persona: '语气温和，回答简洁，优先说明设备的实际状态。',
@@ -100,11 +105,20 @@ export function makeHome(env, dir, empty = false) {
   const real = !!(env.HA_URL || env.HA_TOKEN || env.HA_ENTITIES || env.HA_SENSORS || env.HA_PRESETS)
   if (real && !(env.HA_URL && env.HA_TOKEN)) throw Error('请完整设置 HA_URL 和 HA_TOKEN')
   const mapping = JSON.parse(env.HA_ENTITIES || '{}')
-  const allowed = catalog.filter((d) => !real || Object.hasOwn(mapping, d.id)).map(d => {
-    if (!env.pairedLight || d.domain !== 'light') return d
-    const room = env.pairedLight.match(/客厅|卧室|书房|主卧|次卧|餐厅|阳台|厨房|走廊|玄关|浴室|北卧/)?.[0]
-    return { ...d, paired: true, name: env.pairedLight, room: room || '未分区' }
-  })
+  const binding = env.pairedLight
+    ? JSON.stringify([env.HA_URL, mapping.light || mapping.lamp])
+    : null
+  const allowed = catalog
+    .filter((d) => !real || Object.hasOwn(mapping, d.id))
+    .map((d) => {
+      if (!env.pairedLight || d.domain !== 'light') return d
+      const room = env.pairedLight.match(
+        /客厅|卧室|书房|主卧|次卧|餐厅|阳台|厨房|走廊|玄关|浴室|北卧/,
+      )?.[0]
+      const confirmed =
+        state.lampPlacement?.binding === binding ? state.lampPlacement.room : undefined
+      return { ...d, paired: true, name: env.pairedLight, room: confirmed || room || '未分区' }
+    })
   if (
     Object.keys(mapping).some((k) => !ids.includes(k)) ||
     allowed.some((d) => !new RegExp('^' + d.domain + '\\.[a-z0-9_]+$').test(mapping[d.id]) && real)
@@ -113,7 +127,9 @@ export function makeHome(env, dir, empty = false) {
   const write = real ? env.HA_WRITE === 'true' : !empty
   let current = real
     ? allowed.map((d) => ({ ...d, offline: true, on: false, value: null }))
-    : empty ? [] : state.devices
+    : empty
+      ? []
+      : state.devices
   const log = (source, text) => {
     state.logs = [{ source, text, time: Date.now() }, ...state.logs].slice(0, 100)
     save(dir, state)
@@ -193,7 +209,8 @@ export function makeHome(env, dir, empty = false) {
     const results = [],
       failed = []
     for (const [id, v] of Object.entries(scenes(state.profile)[scene])) {
-      if (source !== '手动' && !state.profile.control) throw Error('AI 控制权限已关闭，已停止后续动作')
+      if (source !== '手动' && !state.profile.control)
+        throw Error('AI 控制权限已关闭，已停止后续动作')
       if (!current.some((d) => d.id === id)) continue
       try {
         results.push(
@@ -238,6 +255,13 @@ export function makeHome(env, dir, empty = false) {
             humidity: 48,
             air: sensors?.pm25 > 35 ? '偏高' : '优',
           }
+    },
+    placeLamp(room) {
+      if (!binding || allowed.length !== 1 || !allowed[0].paired) throw Error('请先接入一盏灯')
+      state.lampPlacement = { binding, room }
+      save(dir, state)
+      allowed[0].room = room
+      current[0].room = room
     },
     configure(p) {
       state.profile = profile.parse(p)

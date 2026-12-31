@@ -68,6 +68,7 @@ export function Assistant({
   const [gaze, setGaze] = useState<Gaze | null>(null)
   const [camera, setCamera] = useState(false)
   const { pending: plan, memory, sensors, last } = data.agent
+  const [restoreId, setRestoreId] = useState<string>()
   const [receipt, setReceipt] = useState('')
   const [confirm, setConfirm] = useState(false)
   const end = useRef<HTMLDivElement>(null)
@@ -185,17 +186,20 @@ export function Assistant({
         answer,
         trace,
         panel: nextPanel,
+        restoreId: restore,
         reload,
         ...state
       } = await request('chat', {
         text,
         proposalId: plan?.id,
+        restoreId,
         history: data.profile.history
           ? messages
               .slice(-8)
               .map(({ role, content }) => ({ role, content: content.slice(0, 4000) }))
           : [],
       })
+      setRestoreId(restore)
       if (reload) return location.reload()
       if (nextPanel === 'simulate') {
         pairing.found(await request('connect/discover', { simulate: true }))
@@ -371,7 +375,16 @@ export function Assistant({
         </div>
       </div>
       <div className="dock">
-        {choice ? (
+        {restoreId ? (
+          <div className="chips">
+            <button disabled={busy || listening} onClick={() => send('取消')}>
+              继续只读
+            </button>
+            <button disabled={busy || listening} onClick={() => send('确认恢复控制')}>
+              确认恢复控制
+            </button>
+          </div>
+        ) : choice ? (
           <div className="chips pairing-choices">
             {choice.light ? (
               <>
@@ -455,6 +468,11 @@ export function Assistant({
                   )}
                 </>
               )}
+            {data.real && data.write && !data.profile.control && (
+              <button disabled={busy || listening} onClick={() => send('恢复控制')}>
+                恢复控制
+              </button>
+            )}
             {data.simulated && (
               <button disabled={busy || listening} onClick={() => send('退出模拟')}>
                 退出模拟

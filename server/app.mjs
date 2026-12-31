@@ -1,4 +1,5 @@
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { makeHome, ids, sceneNames, scenes } from './home.mjs'
@@ -16,6 +17,7 @@ const command = z
   .strict()
 const conversation = z.object({
   proposalId: z.string().optional(),
+  restoreId: z.string().uuid().optional(),
   text: z.string().trim().min(1).max(500),
   history: z
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) }))
@@ -192,6 +194,7 @@ export function buildApp(env = {}, dir, pairing) {
     await agent.reconcile()
     res.json(view())
   })
+  let restore
   app.post('/api/chat', async (req, res) => {
     const message = conversation.parse(req.body)
     if (/eyJ[\w-]+\.[\w-]+\.[\w-]+|^Bearer\s+|^sk-[a-zA-Z0-9_-]{16,}/i.test(message.text))
@@ -200,6 +203,47 @@ export function buildApp(env = {}, dir, pairing) {
       pairing.activate()
       return res.json({ reload: true })
     }
+    const command = message.text.replace(/[。！!]+$/, '')
+    const offer = restore
+    restore = undefined
+    if (/^(?:撤回控制权限|暂停控制|关闭小栖控制|以后只看状态|不要再控制设备)$/.test(command)) {
+      home.configure({ ...home.state.profile, control: false })
+      await agent.reconcile()
+      return res.json({
+        ...view(),
+        answer: '我已停止控制设备，MCP 也只能查看了。手动操作不受影响。',
+      })
+    }
+    if (/^(?:恢复控制|确认恢复控制|重新允许控制|允许控制)$/.test(command)) {
+      if (!home.write)
+        return res.json({
+          ...view(),
+          answer: home.empty
+            ? '先接入一盏灯，再决定是否允许控制。'
+            : simulated
+              ? '这次选择了只读。请退出模拟，重新接入时选“允许控制”。'
+              : '接入时只授权了查看，我不能自行扩大权限。',
+        })
+      if (home.state.profile.control)
+        return res.json({ ...view(), answer: '已经允许我控制授权的设备了。' })
+      if (
+        command === '确认恢复控制' &&
+        offer &&
+        offer.id === message.restoreId &&
+        Date.now() < offer.until
+      ) {
+        home.configure({ ...home.state.profile, control: true })
+        return res.json({ ...view(), answer: '已恢复控制权限。我没有开关任何设备。' })
+      }
+      restore = { id: randomUUID(), until: Date.now() + 60000 }
+      return res.json({
+        ...view(),
+        restoreId: restore.id,
+        answer: '要恢复小栖和 MCP 对已授权设备的控制吗？请在一分钟内确认。',
+      })
+    }
+    if (offer && /^(?:算了|取消|先不用)$/.test(command))
+      return res.json({ ...view(), answer: '好，继续只看状态。' })
     const welcome = await introduction(message.text, home, canPair, simulated)
     if (preview && welcome?.panel === 'connect')
       return res.json({
