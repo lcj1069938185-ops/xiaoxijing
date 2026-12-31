@@ -16,7 +16,7 @@ const choice = z
   .object({
     ticket: z.string().uuid(),
     entity: z.string(),
-    slot: z.enum(['light', 'lamp']),
+    slot: z.enum(['light', 'lamp']).optional(),
     write: z.boolean(),
   })
   .strict()
@@ -24,11 +24,12 @@ const choice = z
 export function readPairing(env, dir) {
   const path = join(dir, 'connection.json')
   if (env.HA_URL || env.HA_TOKEN || !existsSync(path)) return env
-  const { url, token, entity, slot, write } = JSON.parse(readFileSync(path, 'utf8'))
+  const { url, token, entity, slot, write, name } = JSON.parse(readFileSync(path, 'utf8'))
   return {
     ...env,
     HA_URL: url,
     HA_TOKEN: token,
+    pairedLight: name,
     HA_ENTITIES: JSON.stringify({ [slot]: entity }),
     HA_WRITE: write && env.HA_WRITE !== 'false' ? 'true' : 'false',
   }
@@ -67,7 +68,10 @@ export function installPairing(app, dir, { activate, simulate }, allowWrite) {
       .filter((s) => /^light\.[a-z0-9_]+$/.test(s.entity_id) && ['on', 'off'].includes(s.state))
       .map((s) => ({
         id: s.entity_id,
-        name: String(s.attributes?.friendly_name || s.entity_id),
+        name:
+          String(s.attributes?.friendly_name || s.entity_id)
+            .trim()
+            .slice(0, 60) || s.entity_id,
         on: s.state === 'on',
       }))
     if (!lights.length)
@@ -90,8 +94,8 @@ export function installPairing(app, dir, { activate, simulate }, allowWrite) {
       .set('Cache-Control', 'no-store')
       .json({ ticket, lights, allowWrite: simulated || allowWrite, simulated })
   })
-  app.post('/api/connect/confirm', (req, res) => {
-    const { ticket, entity, slot, write } = choice.parse(req.body)
+  app.post('/api/connect/confirm', async (req, res) => {
+    const { ticket, entity, write, slot: legacySlot } = choice.parse(req.body)
     if (
       !pending ||
       pending.ticket !== ticket ||
@@ -101,21 +105,21 @@ export function installPairing(app, dir, { activate, simulate }, allowWrite) {
       throw Error('选择已过期，请重新查找灯。')
     if (write && !pending.simulated && !allowWrite) throw Error('部署时已指定只读。')
     const { url, token, simulated } = pending
+    const name = pending.lights.find((light) => light.id === entity).name
+    const slot = legacySlot ?? (/床头/.test(name) ? 'lamp' : 'light')
     pending = null
     if (simulated) {
-      activate({ url, token, entity, slot, write })
-      return res.json({ ok: true })
+      return res.json(await activate({ url, token, entity, slot, write, name }).locals.connected())
     }
     mkdirSync(dir, { recursive: true })
     const path = join(dir, 'connection.json')
     if (existsSync(path)) throw Error('已经绑定，请刷新页面。')
     const tmp = path + '.' + randomUUID()
-    writeFileSync(tmp, JSON.stringify({ url, token, entity, slot, write }), {
+    writeFileSync(tmp, JSON.stringify({ url, token, entity, slot, write, name }), {
       mode: 0o600,
       flag: 'wx',
     })
     renameSync(tmp, path)
-    activate()
-    res.json({ ok: true })
+    res.json(await activate().locals.connected())
   })
 }

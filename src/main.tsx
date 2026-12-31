@@ -111,7 +111,7 @@ function App() {
         setData(s)
         setError(false)
       })
-      .catch(() => setError(true))
+      .catch((e) => { if (e.name !== 'AbortError') setError(true) })
   useEffect(() => {
     if (!data?.real) return
     const events = new EventSource('/api/events')

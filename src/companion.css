@@ -739,3 +739,13 @@
 }
 .chips:empty { display: none; }
 .demo-info { justify-content: center; }
+
+.pairing-choices { max-width: 100%; }
+.pairing-choices button { overflow: hidden; max-width: 100%; text-overflow: ellipsis; }
+.pairing .menu-row { overflow-wrap: anywhere; text-align: left; }
+.pairing input[type=search] { margin-bottom: 10px; }
+.demo-info button { padding: 6px 10px; }
+@media (max-width: 440px) {
+  .pairing-choices { gap: 6px; }
+  .pairing-choices button { padding: 0 10px; font-size: 13px; }
+}

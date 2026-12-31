@@ -95,3 +95,31 @@ test('手动输入 HA 地址，错误令牌拒绝，绑定只读并在重启后�
   assert.ok((await reboot('chat', { text: '关掉客厅主灯' })).error)
   assert.equal((await reboot('state')).devices[0].on, true)
 })
+
+test('接入时只确认一次，保留设备原名和称呼，不能把书房灯当成客厅灯', async (t) => {
+  const api = await start(t, folder(t))
+  await api('chat', { text: '叫我小林' })
+  const found = await api('connect/discover', { simulate: true })
+  const result = await api('connect/confirm', {
+    ticket: found.ticket,
+    entity: 'light.study',
+    write: true,
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.simulated, true)
+  assert.equal(result.profile.nickname, '小林')
+  assert.equal(result.devices[0].name, '书房主灯')
+  assert.match(result.answer, /书房主灯/)
+  assert.equal(result.logs.length, 0)
+  const wrong = await api('chat', { text: '打开客厅主灯' })
+  assert.equal(wrong.logs.length, 0)
+  assert.match(wrong.answer, /书房主灯/)
+  const right = await api('chat', { text: '把书房主灯调到百分之六十' })
+  assert.equal(right.devices[0].value, 60)
+  const dim = await api('chat', { text: '再暗一点' })
+  assert.equal(dim.devices[0].value, 50)
+  const more = await api('chat', { text: '再亮一点' })
+  assert.equal(more.devices[0].value, 60)
+  const query = await api('chat', { text: '你可以把它关掉吗？' })
+  assert.equal(query.devices[0].on, true)
+})

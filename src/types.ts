@@ -16,7 +16,7 @@ export type Profile = {
   control: boolean
 }
 export type Data = {
-  studio?:string|null
+  studio?: string | null
   presets: { key: string; name: string; id: string; available: boolean }[]
   agent: {
     sensors: { temperature?: number; pm25?: number; sleep?: boolean; lux?: number }
@@ -52,18 +52,27 @@ export const status = (d: Device) => {
   if (d.domain === 'light') return '亮度 ' + d.value + '%'
   if (d.domain === 'cover') return '开合 ' + d.value + '%'
   if (d.domain === 'climate') return '设定 ' + d.value + '°C'
-  if (d.domain === 'fan') return ['', '低速 · 1 档', '中速 · 2 档', '高速 · 3 档'][d.value] || '已开启'
+  if (d.domain === 'fan')
+    return ['', '低速 · 1 档', '中速 · 2 档', '高速 · 3 档'][d.value] || '已开启'
   return '已开启'
 }
 let mode = ''
+let generation = 0
 export async function request(path: string, body?: unknown) {
+  const started = generation
   const r = await fetch(
     '/api/' + path,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Qijing-Mode': mode }, body: JSON.stringify(body) }
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Qijing-Mode': mode },
+          body: JSON.stringify(body),
+        }
       : {},
   )
   const response = await r.json()
+  if (started !== generation) throw new DOMException('连接已切换', 'AbortError')
+  if (path === 'connect/confirm' && r.ok) generation++
   if (!r.ok) throw Error(response.error || '请求失败，请重试')
   if (typeof response.real === 'boolean')
     mode = response.simulated ? 'simulated' : response.real ? 'connected' : 'empty'

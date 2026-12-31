@@ -24,6 +24,8 @@ const conversation = z.object({
 export function buildApp(env = {}, dir, pairing) {
   const app = express()
   const home = makeHome(env, dir, !!pairing)
+  if (pairing?.initialProfile) home.state.profile = { ...pairing.initialProfile }
+  app.locals.profile = () => home.state.profile
   const studio = /^http:\/\/127\.0\.0\.1:\d+$/.test(env.STUDIO_ORIGIN || '')
     ? env.STUDIO_ORIGIN
     : null
@@ -115,6 +117,23 @@ export function buildApp(env = {}, dir, pairing) {
     model: model?.model ?? null,
     scenes: home.empty ? {} : scenes(home.state.profile),
   })
+  app.locals.connected = async () => {
+    await home.refresh()
+    const light = home.devices[0]
+    const answer =
+      (simulated ? '模拟家庭里，' : '') +
+      (light.offline
+        ? '我暂时读不到' + light.name + '，请检查设备是否在线。'
+        : '我能读到' +
+          light.name +
+          '了，现在' +
+          (light.on ? '亮着' : '关着') +
+          '。' +
+          (home.write && home.state.profile.control
+            ? '想试试' + (light.on ? '关灯' : '开灯') + '吗？'
+            : '我只能查看，不会动它。'))
+    return { ...view(), ok: true, answer }
+  }
   app.get('/api/state', async (req, res) => {
     await agent.poll()
     res.json(view())

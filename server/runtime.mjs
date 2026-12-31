@@ -24,6 +24,7 @@ export function runtime(env, dir) {
           ...(preview ? {} : env),
           HA_URL: mock.url,
           HA_TOKEN: mock.token,
+          pairedLight: mock.name,
           HA_ENTITIES: JSON.stringify({ [mock.slot]: mock.entity }),
           HA_WRITE: String(mock.write),
           HA_SENSORS: '',
@@ -45,6 +46,7 @@ export function runtime(env, dir) {
       activate,
       simulate,
       simulated: !!mock,
+      initialProfile: mock ? active?.locals.profile() : undefined,
     })
     active?.locals.retire()
     active = next
@@ -60,6 +62,7 @@ export function runtime(env, dir) {
       }
       void watch()
     }
+    return next
   }
   const preview = env.PHONE_DEMO === 'true'
   if (preview && (env.HA_URL || env.HA_TOKEN || env.LLM_BASE_URL || env.STUDIO_ORIGIN))

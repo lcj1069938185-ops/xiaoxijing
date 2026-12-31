@@ -18,7 +18,7 @@ import {
 import { Pixel, Field, type Gaze } from './Pixel'
 import { type Data, type Message, request } from './types'
 import { track } from './vision'
-import { Connect } from './Connect'
+import { Connect, LightList, usePairing } from './Connect'
 import { Hub } from './Hub'
 const Space = lazy(() => import('./Space'))
 const names: Record<string, string> = {
@@ -26,7 +26,7 @@ const names: Record<string, string> = {
   demo: '情境体验',
   history: '对话记录',
   connect: '一起接入第一盏灯',
-  simulate: '我们来试试模拟家庭',
+  lights: '选一盏灯',
   space: '三维空间',
   memory: '小栖的记忆',
   camera: '视线跟随',
@@ -145,7 +145,14 @@ export function Assistant({
     utter.onerror = () => speak(false)
     speechSynthesis.speak(utter)
   }
-  async function send(text: string) {
+  const pairing = usePairing((answer, state) => {
+    if (state) update(state)
+    setMessages((m) => [...m, { role: 'assistant', content: answer }])
+    setReceipt(answer)
+    if (voice) say(answer)
+  })
+  const choice = pairing.choice
+  async function send(text: string, lightId?: string) {
     if (!text.trim() || busy || listening) return
     if (/eyJ[\w-]+\.[\w-]+\.[\w-]+|^Bearer\s+|^sk-[a-zA-Z0-9_-]{16,}/i.test(text.trim())) {
       setInput('')
@@ -166,13 +173,18 @@ export function Assistant({
       查看预设: 'hub',
       查看记忆: 'memory',
     }
-    const view = panels[command]
+    if (choice && command === '全部灯' && !choice.light) {
+      setInput('')
+      panelTo('lights')
+      return
+    }
+    const view = !choice && panels[command]
     if (typeof view === 'string' && !(view === 'demo' && (data.real || data.canPair))) {
       setInput('')
       panelTo(view)
       return
     }
-    if (command === '家庭中控' || command === '修改偏好与权限') {
+    if (!choice && !data.preview && (command === '家庭中控' || command === '修改偏好与权限')) {
       setInput('')
       destination(command === '家庭中控' ? 0 : 2)
       return
@@ -183,6 +195,10 @@ export function Assistant({
     setBusy(true)
     setMessages((m) => [...m, { role: 'user', content: text }])
     try {
+      if (choice) {
+        await pairing.respond(text, lightId)
+        return
+      }
       const {
         answer,
         trace,
@@ -199,6 +215,10 @@ export function Assistant({
           : [],
       })
       if (reload) return location.reload()
+      if (nextPanel === 'simulate') {
+        pairing.found(await request('connect/discover', { simulate: true }))
+        return
+      }
       if (nextPanel) panelTo(nextPanel)
       setMessages((m) => [...m, { role: 'assistant', content: answer, trace }])
       update(state)
@@ -231,7 +251,12 @@ export function Assistant({
       speech.current = null
       listen(false)
       const text = e.results[0][0].transcript.trim()
-      if (text.length > 500 || input || (data.real && !data.simulated && data.write))
+      if (
+        text.length > 500 ||
+        input ||
+        (choice && !choice.found.simulated) ||
+        (data.real && !data.simulated && data.write)
+      )
         setInput((input + text).slice(0, 500))
       else void send(text)
     }
@@ -388,7 +413,44 @@ export function Assistant({
         </div>
       </div>
       <div className="dock">
-        {plan ? (
+        {choice ? (
+          <div className="chips pairing-choices">
+            {choice.light ? (
+              <>
+                <button disabled={busy || listening} onClick={() => send('换一盏')}>
+                  换一盏
+                </button>
+                <button disabled={busy || listening} onClick={() => send('只看状态')}>
+                  只看状态
+                </button>
+                {choice.found.allowWrite && (
+                  <button
+                    className="accept"
+                    disabled={busy || listening}
+                    onClick={() => send('允许控制')}
+                  >
+                    允许控制
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {choice.found.lights.slice(0, 2).map((l) => (
+                  <button
+                    key={l.id}
+                    disabled={busy || listening}
+                    onClick={() => send(l.name, l.id)}
+                  >
+                    {l.name}
+                  </button>
+                ))}
+                <button disabled={busy || listening} onClick={show('lights')}>
+                  全部灯
+                </button>
+              </>
+            )}
+          </div>
+        ) : plan ? (
           <div className="chips decisions">
             <button onClick={() => decide('no')} disabled={busy}>
               先不用
@@ -404,7 +466,7 @@ export function Assistant({
           </div>
         ) : (
           <div className="chips">
-            {!data.real && data.canPair && !receipt && (
+            {!data.real && data.canPair && (
               <>
                 <button disabled={busy || listening} onClick={() => send('模拟接入')}>
                   先试试模拟灯
@@ -416,12 +478,31 @@ export function Assistant({
                 )}
               </>
             )}
+            {data.real &&
+              data.devices.length === 1 &&
+              !data.devices[0].offline &&
+              data.write &&
+              data.profile.control && (
+                <>
+                  <button
+                    disabled={busy || listening}
+                    onClick={() => send(data.devices[0].on ? '关灯' : '开灯')}
+                  >
+                    {data.devices[0].on ? '关灯' : '开灯'}
+                  </button>
+                  {data.devices[0].on && data.devices[0].value != null && (
+                    <button disabled={busy || listening} onClick={() => send('再暗一点')}>
+                      再暗一点
+                    </button>
+                  )}
+                </>
+              )}
             {data.simulated && (
               <button disabled={busy || listening} onClick={() => send('退出模拟')}>
                 退出模拟
               </button>
             )}
-            {data.real && !receipt && (
+            {data.real && !receipt && !data.simulated && (
               <button disabled={busy || listening} onClick={() => send('你能控制哪些设备')}>
                 你能控制什么？
               </button>
@@ -457,11 +538,17 @@ export function Assistant({
           </button>
         </form>
         <div className="demo-info">
-          {data.simulated
-            ? '模拟家庭 · 不会操作真实设备'
-            : data.real
-              ? 'Home Assistant'
-              : '还没有接入设备'}
+          {choice ? (
+            <button onClick={() => send('取消')} disabled={busy || listening}>
+              {choice.found.simulated ? '模拟家庭' : 'Home Assistant'} · 取消接入
+            </button>
+          ) : data.simulated ? (
+            '模拟家庭 · 不会操作真实设备'
+          ) : data.real ? (
+            'Home Assistant'
+          ) : (
+            '还没有接入设备'
+          )}
           {data.real && (!data.write || !data.profile.control) && ' · 只读'}
         </div>
       </div>
@@ -484,17 +571,20 @@ export function Assistant({
               </button>
             </div>
             {panel === 'hub' && <Hub data={data} run={runPreset} />}
-            {(panel === 'connect' || panel === 'simulate') && (
+            {panel === 'connect' && (
               <Connect
-                simulate={panel === 'simulate'}
-                done={() => {
+                done={(result) => {
                   panelTo('')
-                  setMessages([])
-                  setReceipt('')
-                  void request('state')
-                    .then(update)
-                    .then(() => send('你接入了哪些设备？'))
-                    .catch(refresh)
+                  pairing.found(result)
+                }}
+              />
+            )}
+            {panel === 'lights' && choice && (
+              <LightList
+                lights={choice.found.lights}
+                choose={(light) => {
+                  panelTo('')
+                  void send(light.name, light.id)
                 }}
               />
             )}

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { withTools } from './mcp.mjs'
 import { detail } from './home.mjs'
+import { lampReply } from './light.mjs'
 
 const describe = (d) => d.name + detail(d)
 const aliases = {
@@ -82,6 +83,7 @@ async function local(text, p, info, call, previous) {
           '。'
       : '当前没有接入环境传感器。'
   }
+  if (devices.length === 1 && devices[0].paired) return title + await lampReply(text, devices[0], call)
   const requested = Object.entries(modes).filter(([, re]) => re.test(text))
   if (requested.length && !query && !/关闭|退出|关掉/.test(text)) {
     if (requested.length !== 1 || Object.values(aliases).some((re) => re.test(text)))

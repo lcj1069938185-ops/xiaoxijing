@@ -100,7 +100,11 @@ export function makeHome(env, dir, empty = false) {
   const real = !!(env.HA_URL || env.HA_TOKEN || env.HA_ENTITIES || env.HA_SENSORS || env.HA_PRESETS)
   if (real && !(env.HA_URL && env.HA_TOKEN)) throw Error('请完整设置 HA_URL 和 HA_TOKEN')
   const mapping = JSON.parse(env.HA_ENTITIES || '{}')
-  const allowed = catalog.filter((d) => !real || Object.hasOwn(mapping, d.id))
+  const allowed = catalog.filter((d) => !real || Object.hasOwn(mapping, d.id)).map(d => {
+    if (!env.pairedLight || d.domain !== 'light') return d
+    const room = env.pairedLight.match(/客厅|卧室|书房|主卧|次卧|餐厅|阳台|厨房|走廊|玄关|浴室|北卧/)?.[0]
+    return { ...d, paired: true, name: env.pairedLight, room: room || '未分区' }
+  })
   if (
     Object.keys(mapping).some((k) => !ids.includes(k)) ||
     allowed.some((d) => !new RegExp('^' + d.domain + '\\.[a-z0-9_]+$').test(mapping[d.id]) && real)

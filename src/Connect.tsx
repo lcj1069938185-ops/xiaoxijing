@@ -1,14 +1,117 @@
 import { useState } from 'react'
-import { request } from './types'
+import { Lightbulb, ChevronRight } from 'lucide-react'
+import { request, type Data } from './types'
 
-type Discovery = {
-  ticket: string
-  lights: { id: string; name: string; on: boolean }[]
-  allowWrite: boolean
+type Light = { id: string; name: string; on: boolean }
+type Discovery = { ticket: string; lights: Light[]; allowWrite: boolean; simulated: boolean }
+type Choice = { found: Discovery; light?: Light }
+type Finish = (answer: string, state?: Data) => void
+
+export function usePairing(finish: Finish) {
+  const [choice, set] = useState<Choice>()
+  function found(result: Discovery) {
+    set({ found: result })
+    const n = result.lights.length
+    finish(
+      (result.simulated ? '模拟家庭里' : '家里') +
+        '有 ' +
+        n +
+        ' 盏灯在线。' +
+        (n === 1
+          ? '要接入' + result.lights[0].name + '吗？'
+          : '想先接哪一盏？说名字或点一下就好。'),
+    )
+  }
+  async function respond(text: string, id?: string) {
+    if (!choice) return
+    const { found: result, light } = choice
+    const t = text.replace(/[。，！!？?\s]/g, '')
+    if (/^(?:算了|不用了?|取消|退出模拟|先不了|不接了|稍后再说|退出)$/.test(t)) {
+      set(undefined)
+      finish('好，先不接。需要的时候再叫我。')
+      return
+    }
+    if (!light) {
+      const name = t.replace(/^(?:我要|就选|想接入|接入|我选|选择|选|就|要)/, '').replace(/吧$/, '')
+      const matches = result.lights.filter((l) =>
+        id ? id === l.id : l.name.replace(/\s/g, '') === name,
+      )
+      if (!id && result.lights.length === 1 && /^(好|好的|是|可以)$/.test(t))
+        matches.push(result.lights[0])
+      const selected = matches.length === 1 ? matches[0] : undefined
+      if (!selected) {
+        finish(
+          matches.length > 1
+            ? '有几盏灯叫这个名字，点一下你指的那盏吧。'
+            : '没选到这盏灯。可以点“全部灯”，或说“取消”。',
+        )
+        return
+      }
+      set({ found: result, light: selected })
+      finish(
+        selected.name +
+          (selected.on ? '现在亮着。' : '现在关着。') +
+          (result.allowWrite
+            ? '只看状态，还是允许我控制它？接入时不会开关灯。'
+            : '现在只允许查看，确认接入吗？'),
+      )
+      return
+    }
+    if (/^(换一盏|重选|返回|换一个)$/.test(t)) {
+      found(result)
+      return
+    }
+    const write = /^(允许控制|允许你控制|可以控制|授权控制)$/.test(t)
+    if ((!write && !/^(只看状态|只读|只看|只查看)$/.test(t)) || (write && !result.allowWrite)) {
+      finish('我还没接入' + light.name + '。请明确选择权限，或者说“取消”。')
+      return
+    }
+    try {
+      const { answer, ...state } = await request('connect/confirm', {
+        ticket: result.ticket,
+        entity: light.id,
+        write,
+      })
+      finish(answer, state)
+    } finally {
+      set(undefined)
+    }
+  }
+  return { choice, found, respond }
 }
 
-export function Connect({ done, simulate }: { done: () => void; simulate: boolean }) {
-  const [found, setFound] = useState<Discovery>()
+export function LightList({ lights, choose }: { lights: Light[]; choose: (light: Light) => void }) {
+  const [q, search] = useState('')
+  const visible = lights.filter((l) =>
+    (l.name + ' ' + l.id).toLowerCase().includes(q.toLowerCase().trim()),
+  )
+  return (
+    <div className="pairing">
+      <input
+        aria-label="找一盏灯"
+        placeholder="输入灯的名字"
+        type="search"
+        value={q}
+        onChange={(e) => search(e.target.value)}
+      />
+      {visible.length === 0 && <p>没找到这盏灯，换个名字试试。</p>}
+      {visible.map((l) => (
+        <button className="menu-row" key={l.id} onClick={() => choose(l)}>
+          <Lightbulb color={l.on ? '#ffe298' : undefined} />
+          <div>
+            {l.name}
+            <small>
+              {l.on ? '亮着' : '已关'} · {l.id}
+            </small>
+          </div>
+          <ChevronRight />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Connect({ done }: { done: (found: Discovery) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return (
@@ -21,22 +124,9 @@ export function Connect({ done, simulate }: { done: () => void; simulate: boolea
         setBusy(true)
         setError('')
         try {
-          if (!found) {
-            setFound(
-              await request(
-                'connect/discover',
-                simulate ? { simulate: true } : { url: form.get('url'), token: form.get('token') },
-              ),
-            )
-          } else {
-            await request('connect/confirm', {
-              ticket: found.ticket,
-              entity: form.get('entity'),
-              slot: form.get('slot'),
-              write: form.has('write'),
-            })
-            done()
-          }
+          done(
+            await request('connect/discover', { url: form.get('url'), token: form.get('token') }),
+          )
         } catch (err) {
           setError((err as Error).message)
         } finally {
@@ -44,95 +134,33 @@ export function Connect({ done, simulate }: { done: () => void; simulate: boolea
         }
       }}
     >
-      {!found ? (
-        simulate ? (
-          <p>
-            我会连接这台电脑上的模拟家庭，查找在线的灯。这次体验不会操作真实设备，也不需要你提供账号或令牌。
-          </p>
-        ) : (
-          <>
-            <p>
-              先确认你在 Home Assistant 里能开关这盏灯。还没装好？
-              <a
-                href="https://www.home-assistant.io/installation/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                查看安装说明
-              </a>
-            </p>
-            <label>
-              Home Assistant 地址
-              <input required type="url" name="url" placeholder="http://homeassistant.local:8123" />
-            </label>
-            <label>
-              长期访问令牌
-              <input
-                required
-                name="token"
-                type="password"
-                autoComplete="off"
-                placeholder="只在这里粘贴"
-              />
-            </label>
-            <p>
-              在 Home Assistant 的个人资料 → 安全中创建令牌。请核对地址，优先使用
-              HTTPS。令牌拥有该账号的权限，确认后保存在运行小栖的电脑上，不发给模型。
-            </p>
-          </>
-        )
-      ) : (
-        <>
-          <p>找到了 {found.lights.length} 盏在线的灯。你想让我认识哪一盏？</p>
-          <label>
-            选择一盏灯
-            <select required name="entity" defaultValue="">
-              <option value="" disabled>
-                请选择
-              </option>
-              {found.lights.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name} · {l.on ? '开' : '关'} · {l.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            家里怎么叫它
-            <select name="slot" defaultValue="" required>
-              <option value="" disabled>
-                选择对应位置
-              </option>
-              <option value="light">客厅主灯</option>
-              <option value="lamp">床头灯</option>
-            </select>
-          </label>
-          {found.allowWrite ? (
-            <label>
-              <input type="checkbox" name="write" /> 允许小栖和本机 MCP 客户端控制这盏灯
-            </label>
-          ) : (
-            <p>部署时已指定只读。</p>
-          )}
-          <p>
-            默认只能查看。确认不会开关灯。
-            {simulate ? '说“退出模拟”就能回到未接入状态。' : '以后可在 Home Assistant 中撤销令牌。'}
-          </p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setFound(undefined)
-              setError('')
-            }}
-          >
-            重新查找
-          </button>
-        </>
-      )}
+      <p>
+        先确认你在 Home Assistant 里能开关这盏灯。还没装好？
+        <a href="https://www.home-assistant.io/installation/" target="_blank" rel="noreferrer">
+          查看安装说明
+        </a>
+      </p>
+      <label>
+        Home Assistant 地址
+        <input required type="url" name="url" placeholder="http://homeassistant.local:8123" />
+      </label>
+      <label>
+        长期访问令牌
+        <input
+          required
+          name="token"
+          type="password"
+          autoComplete="off"
+          placeholder="只在这里粘贴"
+        />
+      </label>
+      <p>
+        在 Home Assistant 的个人资料 → 安全中创建令牌。请核对地址，优先使用
+        HTTPS。令牌拥有该账号的权限，确认后保存在运行小栖的电脑上，不发给模型。
+      </p>
       {error && <p role="alert">{error}</p>}
       <button className="sheet-action" disabled={busy}>
-        {busy ? '请稍等…' : found ? '确认接入' : '查找在线的灯'}
+        {busy ? '正在查找…' : '查找在线的灯'}
       </button>
     </form>
   )
