@@ -722,3 +722,20 @@
   font-size: 17px;
   margin: 12px 0;
 }
+
+.pairing label { display: block; margin: 16px 0; font-size: 14px; }
+.pairing input:not([type=checkbox]), .pairing select {
+  display: block; width: 100%; min-width: 0; margin-top: 8px; padding: 12px;
+  font: inherit; font-size: 16px; background: #0c2036; color: #edfaff;
+  border: 1px solid #57778d; border-radius: 12px;
+}
+.pairing a, .pairing button[type=button] { color: #8ef5d4; }
+.pairing input[type=checkbox] { accent-color: #8ef5d4; width: 18px; height: 18px; vertical-align: middle; }
+.pairing [role=alert] { color: #ffbda9; }
+.sprite.listen svg { animation: attentive 1.8s ease-in-out infinite; }
+@keyframes attentive {
+  0%,100% { transform: rotate(-3deg) scale(1.03); }
+  50% { transform: translateY(-5px) rotate(-1deg) scale(1.06); }
+}
+.chips:empty { display: none; }
+.demo-info { justify-content: center; }

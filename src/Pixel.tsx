@@ -148,7 +148,7 @@ export function Pixel({ mood, gaze, tap }: { mood: string; gaze: Gaze | null; ta
       ? faces[idx]
       : mood === 'idle'
         ? faces[idle]
-        : mood === 'talk'
+        : mood === 'talk' || mood === 'listen'
           ? 'idle'
           : (mood as keyof typeof eyes)
   return (

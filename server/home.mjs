@@ -93,7 +93,7 @@ export function save(dir, state) {
   writeFileSync(file + '.tmp', JSON.stringify(state, null, 2))
   renameSync(file + '.tmp', file)
 }
-export function makeHome(env, dir) {
+export function makeHome(env, dir, empty = false) {
   const state = storage(dir)
   for (const d of catalog)
     if (!state.devices.some((old) => old.id === d.id)) state.devices.push({ ...d })
@@ -106,10 +106,10 @@ export function makeHome(env, dir) {
     allowed.some((d) => !new RegExp('^' + d.domain + '\\.[a-z0-9_]+$').test(mapping[d.id]) && real)
   )
     throw Error('HA 实体映射类型不匹配')
-  const write = !real || env.HA_WRITE === 'true'
+  const write = real ? env.HA_WRITE === 'true' : !empty
   let current = real
     ? allowed.map((d) => ({ ...d, offline: true, on: false, value: null }))
-    : state.devices
+    : empty ? [] : state.devices
   const log = (source, text) => {
     state.logs = [{ source, text, time: Date.now() }, ...state.logs].slice(0, 100)
     save(dir, state)
@@ -216,6 +216,7 @@ export function makeHome(env, dir) {
     readSensor: async (id) => request('states/' + id),
     callPreset: (domain, action, input) => request('services/' + domain + '/' + action, input),
     real,
+    empty: empty && !real,
     write,
     refresh,
     set,
@@ -226,7 +227,7 @@ export function makeHome(env, dir) {
     },
     get environment() {
       const sensors = state.demoSensors
-      return real
+      return real || empty
         ? null
         : {
             temperature: sensors?.temperature ?? 24,

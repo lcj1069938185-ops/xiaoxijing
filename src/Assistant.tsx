@@ -1,17 +1,11 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import {
   ArrowUp,
-  Box,
-  History,
   Volume2,
   VolumeX,
   Mic,
   Square,
   X,
-  Settings2,
-  Sparkles,
-  House,
-  BrainCircuit,
   Video,
   ChevronRight,
   Wind,
@@ -19,20 +13,20 @@ import {
   ThermometerSnowflake,
   Leaf,
   Trash2,
-  Activity,
-  BookHeart,
   SlidersHorizontal,
 } from 'lucide-react'
 import { Pixel, Field, type Gaze } from './Pixel'
 import { type Data, type Message, request } from './types'
 import { track } from './vision'
+import { Connect } from './Connect'
 import { Hub } from './Hub'
 const Space = lazy(() => import('./Space'))
 const names: Record<string, string> = {
   hub: 'Home Assistant',
   demo: '情境体验',
   history: '对话记录',
-  menu: '我的家',
+  connect: '一起接入第一盏灯',
+  simulate: '我们来试试模拟家庭',
   space: '三维空间',
   memory: '小栖的记忆',
   camera: '视线跟随',
@@ -78,7 +72,7 @@ export function Assistant({
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [listening, listen] = useState(false)
-  const [voice, setVoice] = useState(false)
+  const [voice, setVoice] = useState(() => localStorage.getItem('xiaoqi-voice') !== 'off')
   const [speaking, speak] = useState(false)
   const [panel, panelTo] = useState('')
   const [play, setPlay] = useState('')
@@ -140,26 +134,72 @@ export function Assistant({
     speechSynthesis.cancel()
     const utter = new SpeechSynthesisUtterance(s)
     utter.lang = 'zh-CN'
+    const voices = speechSynthesis.getVoices().filter((v) => /^zh[-_]CN/i.test(v.lang))
+    utter.voice =
+      voices.find((v) => /晓晓|Xiaoxiao|Tingting|Ting-Ting|自然|Natural/i.test(v.name)) ||
+      voices[0] ||
+      null
+    utter.rate = 0.96
     utter.onstart = () => speak(true)
     utter.onend = () => speak(false)
     utter.onerror = () => speak(false)
     speechSynthesis.speak(utter)
   }
   async function send(text: string) {
-    if (!text.trim() || busy) return
+    if (!text.trim() || busy || listening) return
+    if (/eyJ[\w-]+\.[\w-]+\.[\w-]+|^Bearer\s+|^sk-[a-zA-Z0-9_-]{16,}/i.test(text.trim())) {
+      setInput('')
+      notify('请不要在对话中发送密钥。说“接入我家的灯”后，在授权框里填写。')
+      return
+    }
+    text = text.trim()
+    window.speechSynthesis?.cancel()
+    speak(false)
+    const command = text.replace(/[。！!？?]+$/, '')
+    const panels: Record<string, string> = {
+      看看家里的布局: 'space',
+      三维空间: 'space',
+      看看户型: 'space',
+      对话记录: 'history',
+      视线跟随: 'camera',
+      情境体验: 'demo',
+      查看预设: 'hub',
+      查看记忆: 'memory',
+    }
+    const view = panels[command]
+    if (typeof view === 'string' && !(view === 'demo' && (data.real || data.canPair))) {
+      setInput('')
+      panelTo(view)
+      return
+    }
+    if (command === '家庭中控' || command === '修改偏好与权限') {
+      setInput('')
+      destination(command === '家庭中控' ? 0 : 2)
+      return
+    }
     setInput('')
     setReceipt('')
     setPlay('')
     setBusy(true)
     setMessages((m) => [...m, { role: 'user', content: text }])
     try {
-      const { answer, trace, ...state } = await request('chat', {
+      const {
+        answer,
+        trace,
+        panel: nextPanel,
+        reload,
+        ...state
+      } = await request('chat', {
         text,
         proposalId: plan?.id,
         history: data.profile.history
-          ? messages.slice(-8).map(({ role, content }) => ({ role, content: content.slice(0, 4000) }))
+          ? messages
+              .slice(-8)
+              .map(({ role, content }) => ({ role, content: content.slice(0, 4000) }))
           : [],
       })
+      if (reload) return location.reload()
+      if (nextPanel) panelTo(nextPanel)
       setMessages((m) => [...m, { role: 'assistant', content: answer, trace }])
       update(state)
       setReceipt(answer)
@@ -180,13 +220,28 @@ export function Assistant({
     }
     const w = window as SpeechWindow
     const Recognition = w.SpeechRecognition || w.webkitSpeechRecognition
-    if (!Recognition) return notify('当前浏览器不支持语音输入，请使用文字')
+    if (!Recognition) return notify('请用手机键盘上的麦克风输入，再点发送')
+    window.speechSynthesis?.cancel()
+    speak(false)
     const rec = new Recognition()
     speech.current = rec
     rec.lang = 'zh-CN'
-    rec.onresult = (e) => setInput(e.results[0][0].transcript.slice(0, 500))
-    rec.onerror = () => notify('语音识别不可用，请检查麦克风和浏览器权限')
-    rec.onend = () => listen(false)
+    rec.onresult = (e) => {
+      if (speech.current !== rec) return
+      speech.current = null
+      listen(false)
+      const text = e.results[0][0].transcript.trim()
+      if (text.length > 500 || input || (data.real && !data.simulated && data.write))
+        setInput((input + text).slice(0, 500))
+      else void send(text)
+    }
+    rec.onerror = () => notify('没听清，请检查麦克风权限，或用手机键盘语音输入')
+    rec.onend = () => {
+      if (speech.current === rec) {
+        speech.current = null
+        listen(false)
+      }
+    }
     try {
       rec.start()
       listen(true)
@@ -242,13 +297,19 @@ export function Assistant({
   }
   const show = (name: string) => () => panelTo(name)
   const intro = greeting + '，' + (data.profile.nickname || '我是小栖')
-  const normal = data.real
-    ? '我在这里，随时可以帮你照看家。'
-    : '家里 ' +
-      sensors.temperature +
-      '°C，' +
-      (sensors.pm25! > 35 ? '书房的 PM2.5 有点高。' : '空气清新。') +
-      ' 今天想聊点什么？'
+  const normal = !data.real
+    ? data.preview
+      ? '我还没连上任何设备。一起找一盏模拟灯，试试怎么开关它吧。'
+      : '还没连上家里的设备。我们可以先用模拟灯试一试，或者一起接入你家的灯。'
+    : data.devices.length === 1
+      ? (data.devices[0].offline ? '我暂时读不到' : '我能看到') +
+        data.devices[0].name +
+        (data.devices[0].offline
+          ? '，一起检查一下连接吧。'
+          : data.write && data.profile.control
+            ? '了。想试试开关它吗？'
+            : '了。目前我只能查看。')
+      : '我在呢。想知道我接入了哪些设备，直接问我就好。'
   const sleep = !!sensors.sleep
   const headline = busy
     ? '让我看看…'
@@ -260,19 +321,23 @@ export function Assistant({
   const description = busy
     ? '正在确认家里的情况'
     : listening
-      ? '说完后，确认文字再发送。'
+      ? data.real && !data.simulated && data.write
+        ? '说完请确认文字，再点发送。'
+        : '说完我就会回复你。'
       : plan?.message || receipt || (play ? '和你在一起，很开心。' : normal)
   const mood = busy
     ? 'thinking'
-    : speaking || listening
-      ? 'talk'
-      : plan
-        ? 'ask'
-        : play
-          ? 'happy'
-          : sleep
-            ? 'sleep'
-            : 'idle'
+    : listening
+      ? 'listen'
+      : speaking
+        ? 'talk'
+        : plan
+          ? 'ask'
+          : play
+            ? 'happy'
+            : sleep
+              ? 'sleep'
+              : 'idle'
   return (
     <div className="companion" hidden={hidden}>
       {!hidden && <Field active={speaking || listening || busy} />}
@@ -305,16 +370,11 @@ export function Assistant({
                 window.speechSynthesis?.cancel()
                 speak(false)
               } else say('我在呢。')
+              localStorage.setItem('xiaoqi-voice', voice ? 'off' : 'on')
               setVoice(!voice)
             }}
           >
             {voice ? <Volume2 /> : <VolumeX />}
-          </button>
-          <button title="对话记录" onClick={show('history')}>
-            <History />
-          </button>
-          <button title="我的家" onClick={show('menu')}>
-            <Settings2 />
           </button>
         </div>
       </div>
@@ -344,18 +404,28 @@ export function Assistant({
           </div>
         ) : (
           <div className="chips">
-            <button onClick={() => send('家里怎么样')}>
-              <Activity />
-              家里怎么样
-            </button>
-            <button onClick={show('space')}>
-              <Box />
-              三维空间
-            </button>
-            <button onClick={show(data.real ? 'hub' : 'demo')}>
-              <Sparkles />
-              {data.real ? 'HA 预设' : '情境体验'}
-            </button>
+            {!data.real && data.canPair && !receipt && (
+              <>
+                <button disabled={busy || listening} onClick={() => send('模拟接入')}>
+                  先试试模拟灯
+                </button>
+                {!data.preview && (
+                  <button disabled={busy || listening} onClick={() => send('接入一盏灯')}>
+                    接入我家的灯
+                  </button>
+                )}
+              </>
+            )}
+            {data.simulated && (
+              <button disabled={busy || listening} onClick={() => send('退出模拟')}>
+                退出模拟
+              </button>
+            )}
+            {data.real && !receipt && (
+              <button disabled={busy || listening} onClick={() => send('你能控制哪些设备')}>
+                你能控制什么？
+              </button>
+            )}
           </div>
         )}
         <form
@@ -376,22 +446,24 @@ export function Assistant({
           </button>
           <input
             aria-label="对话内容"
-            readOnly={busy}
+            readOnly={busy || listening}
             placeholder={listening ? '正在聆听…' : '和小栖说点什么…'}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={500}
           />
-          <button title="发送" disabled={!input.trim() || busy} className="talk-send">
+          <button title="发送" disabled={!input.trim() || busy || listening} className="talk-send">
             <ArrowUp />
           </button>
         </form>
-        <button className="demo-info" onClick={show('hub')}>
-          <House size={13} />
-          {data.real ? 'Home Assistant' : '模拟家庭'}
-          <span>·</span>
-          {data.model || '本地模式'}
-        </button>
+        <div className="demo-info">
+          {data.simulated
+            ? '模拟家庭 · 不会操作真实设备'
+            : data.real
+              ? 'Home Assistant'
+              : '还没有接入设备'}
+          {data.real && (!data.write || !data.profile.control) && ' · 只读'}
+        </div>
       </div>
       {panel && (
         <div
@@ -412,57 +484,37 @@ export function Assistant({
               </button>
             </div>
             {panel === 'hub' && <Hub data={data} run={runPreset} />}
-            {panel === 'menu' && (
+            {(panel === 'connect' || panel === 'simulate') && (
+              <Connect
+                simulate={panel === 'simulate'}
+                done={() => {
+                  panelTo('')
+                  setMessages([])
+                  setReceipt('')
+                  void request('state')
+                    .then(update)
+                    .then(() => send('你接入了哪些设备？'))
+                    .catch(refresh)
+                }}
+              />
+            )}
+            {panel === 'space' && data.studio && (
               <>
-                <button className="menu-row" onClick={show('hub')}>
-                  <Activity />
-                  Home Assistant
-                  <ChevronRight />
-                </button>
-                <p>
-                  {data.real ? 'Home Assistant' : '模拟家庭'} · {data.model || '离线指令解析'} ·{' '}
-                  {data.write && data.profile.control ? '允许控制' : '仅查询'}
-                </p>
-                <button className="menu-row" onClick={() => destination(0)}>
-                  <House />
-                  家庭中控
-                  <ChevronRight />
-                </button>
-                <button className="menu-row" onClick={show('memory')}>
-                  <BookHeart />
-                  小栖的记忆
-                  <ChevronRight />
-                </button>
-                <button className="menu-row" onClick={() => destination(2)}>
-                  <BrainCircuit />
-                  AI 上下文
-                  <ChevronRight />
-                </button>
-                <button className="menu-row" onClick={show('camera')}>
-                  <Video />
-                  视线跟随
-                  <ChevronRight />
-                </button>
-                <button className="menu-row" onClick={() => destination(3)}>
-                  <History />
-                  操作记录
-                  <ChevronRight />
-                </button>
-                <button className="menu-row" onClick={show('space')}>
-                  <Box />
-                  三维空间
-                  <ChevronRight />
-                </button>
-                {!data.real && (
-                  <button className="menu-row" onClick={show('demo')}>
-                    <Sparkles />
-                    情境体验
-                    <ChevronRight />
-                  </button>
-                )}
+                <a
+                  className="menu-row"
+                  href={data.studio + '/?map'}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  打开全屏设备地图 <ChevronRight />
+                </a>
+                <iframe
+                  title="家庭设备地图"
+                  src={data.studio + '/?map'}
+                  style={{ border: 0, width: '100%', height: '62vh', borderRadius: 14 }}
+                />
               </>
             )}
-            {panel==='space'&&data.studio&&<><a className="menu-row" href={data.studio+'/?map'} target="_blank" rel="noreferrer">打开全屏设备地图 <ChevronRight/></a><iframe title="家庭设备地图" src={data.studio+'/?map'} style={{border:0,width:'100%',height:'62vh',borderRadius:14}}/></>}
             {panel === 'space' && !data.studio && (
               <Suspense fallback={<p>正在打开空间…</p>}>
                 <Space devices={data.devices} />

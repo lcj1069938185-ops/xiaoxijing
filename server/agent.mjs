@@ -41,7 +41,7 @@ export function createAgent(home, env) {
       home.persist()
     }
   }
-  if (!real) home.sensors = state.demoSensors ??= { ...quiet }
+  if (!real && !home.empty) home.sensors = state.demoSensors ??= { ...quiet }
   else home.sensors = {}
   let pending = null,
     last = null
@@ -214,7 +214,7 @@ export function createAgent(home, env) {
     })
   const simulate = (kind) =>
     queue(async () => {
-      if (real) throw Error('真实家庭不能注入模拟数据')
+      if (real || home.empty) throw Error('请先接入模拟家庭')
       demo.parse(kind)
       const fixture = {
         air: ['fan', false, { pm25: 86 }],

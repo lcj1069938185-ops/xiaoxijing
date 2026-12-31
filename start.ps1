@@ -9,7 +9,7 @@ if (Test-Path -LiteralPath '.env') {
 $address = "http://127.0.0.1:$portNumber"
 try {
   $current = Invoke-RestMethod "$address/api/state" -TimeoutSec 2
-  if ($current.profile -and $current.devices) {
+  if ($current.profile -and $null -ne $current.devices) {
     Start-Process -FilePath $address
     exit 0
   }

@@ -31,6 +31,9 @@ export type Data = {
   devices: Device[]
   profile: Profile
   environment: null | { temperature: number; humidity: number; air: string }
+  preview: boolean
+  canPair: boolean
+  simulated: boolean
   real: boolean
   write: boolean
   model: string | null
@@ -52,14 +55,17 @@ export const status = (d: Device) => {
   if (d.domain === 'fan') return ['', '低速 · 1 档', '中速 · 2 档', '高速 · 3 档'][d.value] || '已开启'
   return '已开启'
 }
+let mode = ''
 export async function request(path: string, body?: unknown) {
   const r = await fetch(
     '/api/' + path,
     body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Qijing-Mode': mode }, body: JSON.stringify(body) }
       : {},
   )
   const response = await r.json()
   if (!r.ok) throw Error(response.error || '请求失败，请重试')
+  if (typeof response.real === 'boolean')
+    mode = response.simulated ? 'simulated' : response.real ? 'connected' : 'empty'
   return response
 }

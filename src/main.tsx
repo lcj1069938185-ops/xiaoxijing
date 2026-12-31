@@ -149,7 +149,7 @@ function App() {
   const greeting =
     h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
   const device = data.devices.find((d) => d.id === modal)
-  const actions: typeof scenes = real
+  const actions: typeof scenes = data.canPair ? [] : real
     ? data.presets.map((p) => [p.key, p.name, Layers3, '#86e8d6'])
     : scenes
   const p = draft || profile

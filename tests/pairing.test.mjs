@@ -1,0 +1,97 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { setTimeout as pause } from 'node:timers/promises'
+import { runtime } from '../server/runtime.mjs'
+import { createSimulator } from '../home-studio/server/simulator.mjs'
+
+async function serve(t, server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  return 'http://127.0.0.1:' + server.address().port
+}
+async function start(t, dir, env = {}) {
+  const url = await serve(t, runtime(env, dir))
+  return async (path, data) => {
+    const res = await fetch(
+      url + '/api/' + path,
+      data
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          }
+        : {},
+    )
+    return res.json()
+  }
+}
+function folder(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'qijing-pair-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+const lamp = { entity: 'light.living', slot: 'light', write: true }
+async function connected(api) {
+  for (let i = 0; i < 60; i++) {
+    if ((await api('ha')).ready) return
+    await pause(50)
+  }
+  assert.fail('未完成 HA WebSocket 认证和订阅')
+}
+test('从空家庭到模拟接入，授权单灯、回读亮度、收到订阅事件，退出不落盘', async (t) => {
+  const dir = folder(t)
+  const api = await start(t, dir)
+  const initial = await api('state')
+  assert.deepEqual(initial.devices, [])
+  assert.deepEqual(initial.agent.sensors, {})
+  assert.equal(initial.write, false)
+  assert.equal((await api('chat', { text: '模拟接入' })).panel, 'simulate')
+  const { ticket, lights } = await api('connect/discover', { simulate: true })
+  assert.ok(lights.length > 1 && lights.some((l) => l.id === lamp.entity))
+  assert.ok((await api('connect/confirm', { ...lamp, ticket, entity: 'light.missing' })).error)
+  assert.equal((await api('connect/confirm', { ...lamp, ticket })).ok, true)
+  await connected(api)
+  const state = await api('state')
+  assert.equal(state.simulated, true)
+  assert.deepEqual(
+    state.devices.map((d) => d.id),
+    ['light'],
+  )
+  assert.ok((await api('device', { id: 'lamp', on: false })).error)
+  const off = await api('chat', { text: '关闭客厅主灯' })
+  assert.equal(off.devices[0].on, false)
+  assert.equal((await api('chat', { text: '主灯调到60%' })).devices[0].value, 60)
+  const hub = await api('ha')
+  assert.ok(hub.events.some((e) => e.value === 'off'))
+  assert.equal(hub.list.find((s) => s.id === lamp.entity).state, 'on')
+  assert.match((await api('chat', { text: '你接入了什么' })).answer, /模拟家庭/)
+  assert.equal((await api('chat', { text: '退出模拟' })).reload, true)
+  assert.deepEqual((await api('state')).devices, [])
+  assert.equal(existsSync(join(dir, 'connection.json')), false)
+})
+test('手动输入 HA 地址，错误令牌拒绝，绑定只读并在重启后保留', async (t) => {
+  const dir = folder(t)
+  const token = 'only-for-this-test'
+  const url = await serve(t, createSimulator({ token }))
+  const api = await start(t, dir)
+  assert.match((await api('connect/discover', { url, token: 'bad' })).error, /令牌/)
+  const result = await api('connect/discover', { url, token })
+  assert.ok(!JSON.stringify(result).includes(token))
+  assert.equal(
+    (await api('connect/confirm', { ...lamp, ticket: result.ticket, write: false })).ok,
+    true,
+  )
+  const reboot = await start(t, dir)
+  await connected(reboot)
+  const state = await reboot('state')
+  assert.equal(state.devices[0].offline, undefined)
+  assert.equal(state.write, false)
+  assert.ok(!JSON.stringify(state).includes(token))
+  assert.ok((await reboot('chat', { text: '关掉客厅主灯' })).error)
+  assert.equal((await reboot('state')).devices[0].on, true)
+})

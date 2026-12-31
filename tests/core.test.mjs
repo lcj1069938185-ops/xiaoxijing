@@ -121,6 +121,33 @@ test('模型工具回合 → MCP → HA 服务 → 回读，关闭历史后不�
   assert.ok((await ro.api('device', { id: 'light', on: false })).error)
   assert.equal(calls.length, 1)
 })
+test('同一次对话中，模型调换参数顺序重试也只执行一次', async (t) => {
+  const mock = express().use(express.json())
+  const commands = [
+    { id: 'light', value: 60 },
+    { value: 60, id: 'light' },
+  ]
+  mock.post('/v1/chat/completions', (req, res) => {
+    const args = commands.shift()
+    const message = { role: 'assistant', content: '已调到 60%' }
+    if (args) {
+      message.tool_calls = [
+        {
+          id: 'call-' + commands.length,
+          type: 'function',
+          function: { name: 'set_device', arguments: JSON.stringify(args) },
+        },
+      ]
+    }
+    res.json({ choices: [{ message }] })
+  })
+  const { base } = await listen(t, mock)
+  const { api } = await listen(t, buildApp({ LLM_BASE_URL: base + '/v1', LLM_MODEL: 'mock' }))
+  const result = await api('chat', { text: '主灯调到60%' })
+  const state = await api('state')
+  assert.equal(state.logs.filter((entry) => entry.source === 'AI 管家').length, 1)
+  assert.match(result.error, /已阻止重复操作/)
+})
 test('拒绝跨站写入、未知实体和错误映射', async (t) => {
   const { base } = await listen(t, buildApp())
   const r = await fetch(base + '/api/device', {
