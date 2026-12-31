@@ -7,6 +7,7 @@
     "build": "tsc && vite build",
     "test": "node --test tests/*.test.mjs",
     "start": "node server/index.mjs",
+    "demo:phone": "node server/phone-demo.mjs",
     "probe": "node --env-file=.env server/probe.mjs"
   },
   "dependencies": {

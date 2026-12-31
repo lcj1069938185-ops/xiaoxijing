@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory() as directory:
             expect(page.locator('.dialogue')).to_contain_text('60%')
             voice('再暗一点')
             expect(page.locator('.dialogue')).to_contain_text('50%')
+            expect(page.locator('.lamp-reading strong')).to_have_text('50%')
             last = page.evaluate('window.said.at(-1)')
             ask('再说一遍')
             expect(page.get_by_label('对话内容')).to_have_value('')
@@ -71,6 +72,12 @@ with tempfile.TemporaryDirectory() as directory:
             assert page.evaluate('window.said.at(-1)[1]') < last[1]
             page.get_by_title('停止本次朗读',exact=True).click()
             expect(page.get_by_title('停止本次朗读',exact=True)).to_have_count(0)
+            ask('撤回控制权限')
+            expect(page.locator('.demo-info')).to_contain_text('只读')
+            click('恢复控制')
+            click('确认恢复控制')
+            expect(page.locator('.dialogue')).to_contain_text('已恢复控制权限')
+            expect(page.locator('.lamp-reading strong')).to_have_text('50%')
             click('退出模拟')
             expect(page.locator('.demo-info')).to_contain_text('还没有接入设备')
             assert not errors, errors

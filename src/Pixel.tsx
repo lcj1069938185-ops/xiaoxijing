@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 export type Gaze = { x: number; y: number }
 
-export function Field({ active }: { active: boolean }) {
+export function Field({ active, paused }: { active: boolean; paused: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const power = useRef(0)
   useEffect(() => {
@@ -10,6 +10,7 @@ export function Field({ active }: { active: boolean }) {
   useEffect(() => {
     const c = canvas.current!,
       ctx = c.getContext('2d')!
+    if (paused) return
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
     let w = 0,
       h = 0,
@@ -32,8 +33,8 @@ export function Field({ active }: { active: boolean }) {
       if (motion.matches) paint(0)
     }
     function paint(time: number) {
-      if (!motion.matches) frame = requestAnimationFrame(paint)
-      if (!w || !h || (time && time - last < 32)) return
+      if (!motion.matches && !document.hidden) frame = requestAnimationFrame(paint)
+      if (!w || !h || (time && time - last < (power.current ? 32 : 65))) return
       last = time
       const t = time * 0.00042
       intensity += 0.07 * (power.current - intensity)
@@ -79,20 +80,29 @@ export function Field({ active }: { active: boolean }) {
             }
           }
           ctx.lineWidth = n % 11 === 0 ? 1 : 0.62
-          ctx.globalAlpha = (0.035 + 0.13 * Math.pow(Math.cos(k * 4 + layer), 4)) * (layer ? 0.8 : 1)
+          ctx.globalAlpha =
+            (0.035 + 0.13 * Math.pow(Math.cos(k * 4 + layer), 4)) * (layer ? 0.8 : 1)
           ctx.stroke()
         }
       }
       ctx.globalAlpha = 1
     }
+    function resume() {
+      cancelAnimationFrame(frame)
+      if (!document.hidden) paint(0)
+    }
+    motion.addEventListener('change', resume)
+    document.addEventListener('visibilitychange', resume)
     const resize = new ResizeObserver(size)
     resize.observe(c)
     if (!motion.matches) frame = requestAnimationFrame(paint)
     return () => {
+      motion.removeEventListener('change', resume)
+      document.removeEventListener('visibilitychange', resume)
       resize.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [])
+  }, [paused])
   return <canvas ref={canvas} className="light-field" aria-hidden="true" />
 }
 const eyes = {
@@ -106,7 +116,17 @@ const eyes = {
   star: ['0001000', '0011100', '0111110', '1111111', '0111110', '0011100', '0001000'],
 }
 const faces = ['idle', 'happy', 'wink', 'love', 'star', 'sleep'] as const
-function Matrix({ pattern, x, y, color }: { pattern: string[]; x: number; y: number; color?: string }) {
+function Matrix({
+  pattern,
+  x,
+  y,
+  color,
+}: {
+  pattern: string[]
+  x: number
+  y: number
+  color?: string
+}) {
   return (
     <g
       fill={color || 'currentColor'}

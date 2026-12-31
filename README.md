@@ -1,6 +1,6 @@
 # 栖境 · 小栖家庭 Agent
 
-[Home Assistant 接入与验证](home-assistant/README.md) · [技术方案对比](架构研究.md)
+[交给 AI 部署](DEPLOY.md) · [Home Assistant 接入与验证](home-assistant/README.md) · [技术方案对比](架构研究.md)
 
 ## 先和小栖接一盏灯
 

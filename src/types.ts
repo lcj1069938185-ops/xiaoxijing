@@ -6,6 +6,7 @@ export type Device = {
   on: boolean
   value?: number
   offline?: boolean
+  paired?: boolean
 }
 export type Profile = {
   nickname: string

@@ -752,3 +752,24 @@
 
 .ai-voice { margin-top: 8px; color: #a7bdcf; font-size: 12px; text-align: center; }
 .ai-voice + .demo-info { margin-top: 5px; }
+
+.lamp-reading {
+  margin: 12px auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  color: #a5bdd3;
+  letter-spacing: .4px;
+}
+.lamp-reading.lit { color: #ffdf9b; }
+.lamp-reading.lit svg { filter: drop-shadow(0 0 6px #ffcb68); }
+.lamp-reading span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 42vw; }
+.lamp-reading strong { font-variant-numeric: tabular-nums; font-weight: 500; }
+.lamp-reading i { width: 54px; height: 4px; border-radius: 4px; background: #ffdf9b38; overflow: hidden; }
+.lamp-reading b { display: block; height: 100%; border-radius: 4px; background: #ffdf9b; transition: width .4s; }
+@media (max-height: 680px) {
+  .lamp-reading { margin-top: 6px; font-size: 12px; }
+  .stage { gap: 12px; padding-top: 0; }
+}

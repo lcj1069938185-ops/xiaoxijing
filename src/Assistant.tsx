@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import {
+  Lightbulb,
   ArrowUp,
   Volume2,
   VolumeX,
@@ -289,6 +290,7 @@ export function Assistant({
             ? '了。想试试开关它吗？'
             : '了。目前我只能查看。')
       : '我在呢。想知道我接入了哪些设备，直接问我就好。'
+  const lamp = data.devices.length === 1 && data.devices[0].paired ? data.devices[0] : null
   const sleep = !!sensors.sleep
   const headline = recognizing
     ? '让我听听…'
@@ -326,7 +328,7 @@ export function Assistant({
                 : 'idle'
   return (
     <div className="companion" hidden={hidden}>
-      {!hidden && <Field active={speaking || listening || busy} />}
+      {!hidden && <Field active={speaking || listening || busy} paused={!!panel} />}
       <div className="topbar">
         <button
           className="identity"
@@ -369,6 +371,26 @@ export function Assistant({
         <Pixel mood={mood} gaze={gaze} tap={() => setPlay('我在呢！')} />
         <div className="dialogue" aria-live="polite">
           <h1>{headline}</h1>
+          {lamp && !busy && !choice && !listening && !recognizing && (
+            <div className={'lamp-reading' + (lamp.on && !lamp.offline ? ' lit' : '')}>
+              <Lightbulb size={15} aria-hidden="true" />
+              <span>{lamp.name}</span>
+              <strong>
+                {lamp.offline
+                  ? '离线'
+                  : !lamp.on
+                    ? '已关'
+                    : lamp.value == null
+                      ? '已开'
+                      : lamp.value + '%'}
+              </strong>
+              {lamp.on && lamp.value != null && !lamp.offline && (
+                <i>
+                  <b style={{ width: lamp.value + '%' }} />
+                </i>
+              )}
+            </div>
+          )}
           <p key={description} onClick={receipt && !plan ? show('history') : undefined}>
             {description}
           </p>
